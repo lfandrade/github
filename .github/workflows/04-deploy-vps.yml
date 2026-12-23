@@ -65,7 +65,7 @@ jobs:
 
     steps:
       - name: "Baixar Artifact gerado no estágio de Build"
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v8
         with:
           name: app-dist-${{ needs.verify.outputs.commit-short }}
           path: ./dist
