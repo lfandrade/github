@@ -20,7 +20,7 @@ jobs:
 
     steps:
       - name: "Checkout do código"
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: "Inspecionar máquina do GitHub"
         run: |
@@ -49,7 +49,7 @@ jobs:
 
     steps:
       - name: "Checkout do código na VPS"
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: "Inspecionar ambiente da VPS"
         run: |
