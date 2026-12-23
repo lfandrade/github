@@ -4,6 +4,53 @@ Guia prático e projeto de laboratório para estudar **GitHub** e **GitHub Actio
 
 ---
 
+## Fundamentos: GitHub Actions
+
+### O que é o GitHub Actions?
+O **GitHub Actions** é a plataforma nativa de automação e **CI/CD** (Integração Contínua e Entrega/Deploy Contínuo) do GitHub. Ele permite definir pipelines em arquivos YAML dentro de `.github/workflows/` que reagem a **eventos** do repositório (`push`, `pull_request`, criação de `tag`, abertura de `issue`, agendamentos `cron` ou disparo manual) e executam **jobs** em máquinas virtuais efêmeras (**runners** hospedados pelo GitHub ou **self-hosted** na sua própria VPS).
+
+> Documentação oficial: [Understanding GitHub Actions](https://docs.github.com/en/actions/about-github-actions/understanding-github-actions)
+
+### O que NÃO é o GitHub Actions?
+- **Não é hospedagem (hosting) de aplicações**: os runners são máquinas temporárias criadas para rodar um job e destruídas ao final — não servem para manter um servidor web ou bot rodando 24/7.
+- **Não é armazenamento permanente de arquivos**: Artifacts e Caches têm prazo de retenção (padrão até 90 dias para artifacts e 7 dias sem uso para cache) e não substituem um Object Storage (S3, R2) ou banco de dados.
+- **Não é um agendador de precisão absoluta**: o trigger `schedule` (cron) pode sofrer atrasos de vários minutos em horários de pico (especialmente em horas cheias como `00:00 UTC`).
+- **Não substitui observabilidade/APM**: serve para validar e publicar código, não para monitorar métricas de produção em tempo real.
+
+### Para que serve?
+- **Integração Contínua (CI)**: rodar testes automatizados, lint, checagem de tipos e análise de segurança (SAST/dependências) a cada commit ou Pull Request.
+- **Entrega e Deploy Contínuo (CD)**: compilar projetos, gerar imagens Docker (ex: GHCR), publicar pacotes e fazer deploy automático em VPS ou nuvem com aprovação por **Environments**.
+- **Automação de fluxo do repositório**: rotular PRs/Issues, comentar resultados de build na PR, gerar Releases e changelogs a partir de tags.
+- **Tarefas periódicas leves**: auditorias semanais de segurança (`npm audit`), verificação de links quebrados ou checagens de saúde agendadas.
+
+### Para que NÃO serve?
+- **Rodar processos contínuos (daemons, APIs, filas permanentes)** — existe limite máximo de execução por job (até 6 horas em runners hospedados pelo GitHub).
+- **Processamento pesado de Big Data / treinamento de ML longo** em runners padrão — há limites de CPU, RAM, disco e tempo por workflow.
+- **Substituir cron crítico de produção** que precisa rodar exatamente no segundo agendado.
+- **Executar código não confiável com acesso a Secrets** (ex: cuidado ao usar `pull_request_target` em repositórios públicos com PRs de terceiros).
+
+> Referências oficiais: [Usage limits, billing, and administration](https://docs.github.com/en/actions/administering-github-actions/usage-limits-billing-and-administration) · [Security hardening for GitHub Actions](https://docs.github.com/en/actions/security-for-github-actions/security-guides/security-hardening-for-github-actions)
+
+### Exemplos Práticos de Uso
+
+1. **Validação automática em Pull Requests (CI)**
+   Sempre que alguém abre ou atualiza uma PR para a `main`, o Actions sobe um runner limpo, instala dependências, roda lint e testes em múltiplas versões da linguagem (como no **Lab 02** deste repo) e bloqueia o merge se algo quebrar.
+2. **Deploy contínuo em VPS ou Cloud (CD)**
+   Ao fazer merge na `main` (ou disparar manualmente com aprovação no Environment `production`), o Actions valida o código, sincroniza os arquivos na VPS via SSH/`rsync` (como no **Lab 04**), reinicia o serviço e faz um `curl /health` para confirmar que o deploy subiu saudável.
+3. **Rotinas agendadas (`schedule` / cron)**
+   Todo domingo às 03:00 UTC, um workflow roda `npm audit` ou verifica se links externos da documentação estão quebrados e abre automaticamente uma Issue no repositório se encontrar algum problema.
+4. **Automação de Releases e Pacotes**
+   Ao enviar uma tag Git como `v1.2.0` (`git push origin v1.2.0`), o Actions gera o build de produção, publica uma imagem Docker no GitHub Container Registry (`ghcr.io`) e cria a **GitHub Release** com notas de versão automaticamente.
+
+### Referências da Documentação Oficial
+- [Understanding GitHub Actions](https://docs.github.com/en/actions/about-github-actions/understanding-github-actions) — visão geral dos conceitos (Workflows, Events, Jobs, Steps, Runners).
+- [Workflow syntax for GitHub Actions](https://docs.github.com/en/actions/writing-workflows/workflow-syntax-for-github-actions) — referência completa das chaves YAML (`on`, `jobs`, `needs`, `strategy`, `concurrency`, `permissions`).
+- [Events that trigger workflows](https://docs.github.com/en/actions/writing-workflows/choosing-when-your-workflow-runs/events-that-trigger-workflows) — todos os gatilhos disponíveis (`push`, `pull_request`, `workflow_dispatch`, `workflow_call`, `schedule`).
+- [Contexts](https://docs.github.com/en/actions/writing-workflows/choosing-what-your-workflow-does/accessing-contextual-information-about-workflow-runs) — variáveis `${{ github.* }}`, `${{ secrets.* }}`, `${{ vars.* }}`, `${{ needs.* }}`.
+- [Deployments and environments](https://docs.github.com/en/actions/managing-workflow-runs-and-deployments/managing-deployments/managing-environments-for-deployment) — aprovação manual, proteção de branches e secrets por ambiente.
+
+---
+
 ## Visão Geral do Projeto
 
 ```text
