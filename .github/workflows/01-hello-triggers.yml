@@ -1,0 +1,72 @@
+name: "Lab 01 - Fundamentos, Triggers e Contextos"
+
+on:
+  workflow_dispatch:
+    inputs:
+      ambiente:
+        description: "Ambiente simulado para o teste"
+        required: true
+        default: "dev"
+        type: choice
+        options:
+          - dev
+          - staging
+          - production
+      mensagem:
+        description: "Mensagem customizada para imprimir no resumo"
+        required: false
+        default: "Explorando GitHub Actions!"
+        type: string
+      simular_erro:
+        description: "Forçar uma falha proposital no último step"
+        required: false
+        default: false
+        type: boolean
+
+# Boa prática: princípio do menor privilégio no GITHUB_TOKEN
+permissions:
+  contents: read
+
+jobs:
+  explorar-contextos:
+    name: "Inspecionar Runner e Contextos"
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: "1. Exibir contextos nativos do GitHub"
+        run: |
+          echo "Repositório : ${{ github.repository }}"
+          echo "Branch/Ref  : ${{ github.ref }}"
+          echo "Commit SHA  : ${{ github.sha }}"
+          echo "Executado por: ${{ github.actor }}"
+          echo "Evento      : ${{ github.event_name }}"
+          echo "Runner OS   : ${{ runner.os }} (${{ runner.arch }})"
+
+      - name: "2. Passar dados entre steps com GITHUB_OUTPUT e GITHUB_ENV"
+        id: gerar-dados
+        run: |
+          TIMESTAMP=$(date -u +"%Y-%m-%dT%H:%M:%SZ")
+          SHORT_SHA="${GITHUB_SHA::7}"
+          echo "timestamp=${TIMESTAMP}" >> "$GITHUB_OUTPUT"
+          echo "short_sha=${SHORT_SHA}" >> "$GITHUB_OUTPUT"
+          echo "LAB_ENV=${{ inputs.ambiente }}" >> "$GITHUB_ENV"
+
+      - name: "3. Consumir outputs e gerar resumo em Markdown (GITHUB_STEP_SUMMARY)"
+        run: |
+          cat << 'EOF' >> "$GITHUB_STEP_SUMMARY"
+          ## Relatório do Lab 01
+
+          | Campo | Valor |
+          | :--- | :--- |
+          | **Ambiente (`GITHUB_ENV`)** | `${{ env.LAB_ENV }}` |
+          | **Mensagem (`inputs`)** | ${{ inputs.mensagem }} |
+          | **Commit curto (`GITHUB_OUTPUT`)** | `${{ steps.gerar-dados.outputs.short_sha }}` |
+          | **Timestamp UTC** | `${{ steps.gerar-dados.outputs.timestamp }}` |
+          | **Disparado por** | `@${{ github.actor }}` |
+          EOF
+
+      - name: "4. Simular falha controlada (se marcado)"
+        if: ${{ inputs.simular_erro }}
+        run: |
+          echo "::error title=Falha Simulada::Você marcou simular_erro=true no workflow_dispatch."
+          exit 1

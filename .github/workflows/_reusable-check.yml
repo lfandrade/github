@@ -1,0 +1,47 @@
+name: "Reusable - Quality Gate"
+
+on:
+  workflow_call:
+    inputs:
+      node-version:
+        description: "Versão do Node.js para validação"
+        required: false
+        default: "22"
+        type: string
+    outputs:
+      commit-short:
+        description: "Hash curto do commit validado"
+        value: ${{ jobs.validate.outputs.commit-short }}
+      app-version:
+        description: "Versão lida do package.json"
+        value: ${{ jobs.validate.outputs.app-version }}
+
+jobs:
+  validate:
+    name: "Validar código e extrair metadados"
+    runs-on: ubuntu-latest
+    outputs:
+      commit-short: ${{ steps.meta.outputs.commit-short }}
+      app-version: ${{ steps.meta.outputs.app-version }}
+
+    steps:
+      - name: "Checkout"
+        uses: actions/checkout@v4
+
+      - name: "Setup Node.js ${{ inputs.node-version }}"
+        uses: actions/setup-node@v4
+        with:
+          node-version: ${{ inputs.node-version }}
+
+      - name: "Checar sintaxe e rodar testes"
+        run: |
+          npm run check
+          npm test
+
+      - name: "Extrair metadados da build"
+        id: meta
+        run: |
+          APP_VERSION=$(node -p "require('./package.json').version")
+          COMMIT_SHORT="${GITHUB_SHA::7}"
+          echo "app-version=${APP_VERSION}" >> "$GITHUB_OUTPUT"
+          echo "commit-short=${COMMIT_SHORT}" >> "$GITHUB_OUTPUT"

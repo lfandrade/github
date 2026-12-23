@@ -1,0 +1,61 @@
+name: "Lab 02 - CI (Matrix, Concurrency e Artifacts)"
+
+on:
+  push:
+    branches:
+      - main
+      - "feat/**"
+      - "fix/**"
+    paths-ignore:
+      - "docs/**"
+      - "**.md"
+  pull_request:
+    branches:
+      - main
+    paths-ignore:
+      - "docs/**"
+      - "**.md"
+  workflow_dispatch:
+
+# Cancela execuções antigas em andamento na mesma branch/PR quando chega um novo commit
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: "Check & Test (Node ${{ matrix.node-version }})"
+    runs-on: ubuntu-latest
+
+    strategy:
+      fail-fast: false
+      matrix:
+        node-version: ["20", "22"]
+
+    steps:
+      - name: "Checkout do código"
+        uses: actions/checkout@v4
+
+      - name: "Configurar Node.js ${{ matrix.node-version }}"
+        uses: actions/setup-node@v4
+        with:
+          node-version: ${{ matrix.node-version }}
+
+      - name: "Validar sintaxe dos arquivos JS"
+        run: npm run check
+
+      - name: "Executar testes automatizados e salvar relatório TAP"
+        run: |
+          mkdir -p test-results
+          npm run test:tap | tee test-results/results-node-${{ matrix.node-version }}.tap
+
+      - name: "Publicar relatório como Artifact"
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: test-report-node-${{ matrix.node-version }}
+          path: test-results/
+          retention-days: 7

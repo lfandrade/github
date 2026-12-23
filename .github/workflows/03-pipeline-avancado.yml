@@ -1,0 +1,72 @@
+name: "Lab 03 - Pipeline Avançado (Needs, Outputs e Reusable)"
+
+on:
+  workflow_dispatch:
+    inputs:
+      node_version:
+        description: "Versão do Node.js passada para o workflow reutilizável"
+        required: false
+        default: "22"
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  # Job 1: chama um workflow reutilizável local
+  quality-gate:
+    name: "1. Quality Gate (Reusable Workflow)"
+    uses: ./.github/workflows/_reusable-check.yml
+    with:
+      node-version: ${{ inputs.node_version || '22' }}
+
+  # Job 2: só executa se quality-gate passar e consome os outputs dele
+  package:
+    name: "2. Empacotar Release"
+    needs: quality-gate
+    runs-on: ubuntu-latest
+    outputs:
+      artifact-name: ${{ steps.pkg.outputs.artifact-name }}
+
+    steps:
+      - name: "Checkout"
+        uses: actions/checkout@v4
+
+      - name: "Montar pacote de release"
+        id: pkg
+        run: |
+          VERSION="${{ needs.quality-gate.outputs.app-version }}"
+          COMMIT="${{ needs.quality-gate.outputs.commit-short }}"
+          NAME="release-v${VERSION}-${COMMIT}"
+          mkdir -p dist
+          cp -r src package.json dist/
+          echo "APP_VERSION=${VERSION}" > dist/release.meta
+          echo "APP_COMMIT=${COMMIT}" >> dist/release.meta
+          echo "artifact-name=${NAME}" >> "$GITHUB_OUTPUT"
+
+      - name: "Upload do pacote de release"
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ steps.pkg.outputs.artifact-name }}
+          path: dist/
+          retention-days: 5
+
+  # Job 3: sempre executa (sucesso ou falha) para consolidar o resumo final
+  summary:
+    name: "3. Resumo Final do Pipeline"
+    needs: [quality-gate, package]
+    if: always()
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: "Publicar status consolidado"
+        run: |
+          cat << 'EOF' >> "$GITHUB_STEP_SUMMARY"
+          ## Resultado do Pipeline Avançado
+
+          - **Quality Gate**: `${{ needs.quality-gate.result }}`
+          - **Package**: `${{ needs.package.result }}`
+          - **Versão**: `v${{ needs.quality-gate.outputs.app-version }}`
+          - **Commit**: `${{ needs.quality-gate.outputs.commit-short }}`
+          - **Artifact**: `${{ needs.package.outputs.artifact-name }}`
+          EOF
