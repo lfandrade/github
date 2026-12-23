@@ -25,7 +25,7 @@ jobs:
 
     steps:
       - name: "Checkout do código"
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       # 1. Composite Action local (reaproveita múltiplos steps dentro deste mesmo job)
       - name: "Executar Composite Action (setup + check + test)"
