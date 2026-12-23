@@ -51,6 +51,142 @@ O **GitHub Actions** é a plataforma nativa de automação e **CI/CD** (Integra�
 
 ---
 
+## Estrutura Básica de um Workflow
+
+Todo workflow fica em `.github/workflows/<nome>.yml` (ou `.yaml`). Abaixo está a anatomia comentada dos elementos essenciais:
+
+```yaml
+# 1. Nome exibido na aba Actions do GitHub
+name: "Exemplo de Workflow"
+
+# 2. Triggers (eventos que disparam o workflow)
+on:
+  push:
+    branches: ["main"]
+  pull_request:
+    branches: ["main"]
+  workflow_dispatch: # permite disparo manual na UI ou via `gh workflow run`
+
+# 3. Permissões do GITHUB_TOKEN (boa prática: menor privilégio)
+permissions:
+  contents: read
+
+# 4. Variáveis de ambiente globais (visíveis em todos os jobs)
+env:
+  NODE_ENV: test
+
+# 5. Controle de concorrência (opcional: cancela execuções antigas na mesma branch/PR)
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+# 6. Jobs (executam em paralelo por padrão, cada um em um runner limpo)
+jobs:
+  build-e-test:
+    name: "Validar aplicação"
+    runs-on: ubuntu-latest   # runner hospedado (ubuntu-latest, windows-latest, macos-latest ou self-hosted)
+    timeout-minutes: 15      # boa prática para evitar jobs travados
+
+    # 7. Steps (executam em sequência dentro do mesmo runner)
+    steps:
+      - name: "Baixar código do repositório"
+        uses: actions/checkout@v4          # `uses` executa uma Action pronta (Marketplace/repositório)
+
+      - name: "Configurar Node.js"
+        uses: actions/setup-node@v4
+        with:                              # `with` passa parâmetros para a Action
+          node-version: "22"
+
+      - name: "Rodar testes"
+        id: testes                         # `id` permite referenciar outputs deste step depois
+        if: ${{ always() }}                # `if` controla quando o step executa
+        run: |                             # `run` executa comandos diretos no shell do runner
+          npm run check
+          npm test
+
+  deploy:
+    name: "Deploy após CI"
+    needs: build-e-test                    # `needs` cria dependência: só roda se `build-e-test` passar
+    if: github.ref == 'refs/heads/main'    # só roda na branch main
+    runs-on: ubuntu-latest
+    environment: production                # vincula ao Environment (secrets e aprovação manual)
+    steps:
+      - name: "Exemplo de deploy"
+        run: echo "Deploy liberado para o commit ${{ github.sha }}"
+```
+
+> **Resumo mental da hierarquia:** `Workflow` → `Events (on)` → `Jobs` (paralelos por padrão, encadeados com `needs`) → `Steps` (sequenciais, usando `uses` para Actions ou `run` para shell).
+
+---
+
+## Triggers (Eventos que Disparam Workflows)
+
+### Exemplos Práticos dos Triggers Mais Usados
+
+```yaml
+on:
+  # 1. Push com filtros de branch, tag ou caminhos de arquivo
+  push:
+    branches: ["main", "release/**"]
+    tags: ["v*"]               # ex: v1.0.0
+    paths-ignore: ["**.md", "docs/**"]
+
+  # 2. Pull Request filtrando tipos de atividade
+  pull_request:
+    branches: ["main"]
+    types: [opened, synchronize, reopened, ready_for_review]
+
+  # 3. Disparo manual (botão "Run workflow" ou `gh workflow run`)
+  workflow_dispatch:
+    inputs:
+      ambiente:
+        type: choice
+        options: [dev, staging, production]
+        default: dev
+
+  # 4. Agendamento periódico (sintaxe cron em UTC)
+  schedule:
+    - cron: "0 3 * * 0"        # todo domingo às 03:00 UTC
+
+  # 5. Workflow reutilizável (chamado por outro workflow via `uses:`)
+  workflow_call:
+    inputs:
+      node-version:
+        type: string
+        default: "22"
+
+  # 6. Encadeado ao término de outro workflow
+  workflow_run:
+    workflows: ["Lab 02 - CI (Matrix, Concurrency e Artifacts)"]
+    types: [completed]
+
+  # 7. Ao publicar uma Release no GitHub
+  release:
+    types: [published]
+
+  # 8. Evento externo disparado via API REST do GitHub (webhook customizado)
+  repository_dispatch:
+    types: [deploy-solicitado, atualizar-dados]
+```
+
+### Catálogo Completo de Eventos Possíveis no GitHub Actions
+
+A lista abaixo agrupa **todos os eventos suportados** em `on:` (referência oficial: [Events that trigger workflows](https://docs.github.com/en/actions/writing-workflows/choosing-when-your-workflow-runs/events-that-trigger-workflows)):
+
+| Categoria | Eventos (`on:`) | Quando dispara |
+| :--- | :--- | :--- |
+| **Código, Branches e Tags** | `push`, `create`, `delete`, `fork`, `gollum`, `public`, `watch`, `branch_protection_rule` | Commits enviados, criação/remoção de branch ou tag, fork, edição de wiki (`gollum`), repo tornado público, estrela (`watch`), mudança em regra de proteção |
+| **Pull Requests** | `pull_request`, `pull_request_target`, `pull_request_review`, `pull_request_review_comment`, `merge_group` | Abertura/atualização/merge de PR, PR de fork rodando no contexto da base (`pull_request_target`), reviews, comentários em diff e fila de merge (`merge_group`) |
+| **Issues e Discussões** | `issues`, `issue_comment`, `commit_comment`, `label`, `milestone`, `discussion`, `discussion_comment` | Abertura/edição/fechamento de issues, comentários em issues/PRs/commits, gerenciamento de labels, milestones e Discussions |
+| **Releases, Pacotes e Pages** | `release`, `registry_package`, `page_build` | Publicação/edição de GitHub Release, publicação no GitHub Packages, build do GitHub Pages |
+| **Manuais, Agendados e Encadeados** | `workflow_dispatch`, `schedule`, `workflow_call`, `workflow_run` | Execução manual, cron em UTC, chamada de workflow reutilizável, conclusão/solicitação de outro workflow |
+| **Deployments, Checks e Status** | `deployment`, `deployment_status`, `check_run`, `check_suite`, `status` | Criação ou mudança de status de deployment, execução de checks externos e status de commit |
+| **Externos / API / Projetos** | `repository_dispatch`, `project`, `project_card`, `project_column` | Evento customizado enviado via API do GitHub (`POST /repos/{owner}/{repo}/dispatches`) e eventos de Projects (clássico) |
+
+> **Dica de segurança:** em repositórios públicos, prefira `pull_request` em vez de `pull_request_target` sempre que executar código vindo de PRs de terceiros, pois `pull_request_target` roda com permissão de escrita e acesso aos Secrets da branch base.
+
+---
+
 ## Visão Geral do Projeto
 
 ```text
