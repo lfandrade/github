@@ -1,0 +1,83 @@
+name: "Lab 06 - Cache, Composite Action e Service Containers"
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  integration-with-redis:
+    name: "Composite Action + Cache + Redis Service"
+    runs-on: ubuntu-latest
+
+    # Service Container: sobe um Redis descartável ao lado do job para testes de integração
+    services:
+      redis:
+        image: redis:7-alpine
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 5
+
+    steps:
+      - name: "Checkout do código"
+        uses: actions/checkout@v4
+
+      # 1. Composite Action local (reaproveita múltiplos steps dentro deste mesmo job)
+      - name: "Executar Composite Action (setup + check + test)"
+        id: setup
+        uses: ./.github/actions/setup-and-test
+        with:
+          node-version: "22"
+
+      # 2. Cache entre execuções (diferente de Artifact: acelera runs futuros)
+      - name: "Restaurar/salvar cache de build"
+        id: cache-demo
+        uses: actions/cache@v4
+        with:
+          path: .lab-cache
+          key: ${{ runner.os }}-lab-cache-${{ hashFiles('package.json') }}
+          restore-keys: |
+            ${{ runner.os }}-lab-cache-
+
+      - name: "Popular cache se houve cache-miss"
+        if: steps.cache-demo.outputs.cache-hit != 'true'
+        run: |
+          mkdir -p .lab-cache
+          echo "Gerado em $(date -u +"%Y-%m-%dT%H:%M:%SZ")" > .lab-cache/stamp.txt
+          echo "Cache miss: arquivo salvo para acelerar próximas execuções."
+
+      - name: "Ler dado do cache"
+        run: |
+          echo "Cache hit? ${{ steps.cache-demo.outputs.cache-hit }}"
+          cat .lab-cache/stamp.txt
+
+      # 3. Teste de integração real contra o Service Container Redis (127.0.0.1:6379)
+      - name: "Testar conexão real com Service Container Redis"
+        run: |
+          node -e "
+            const net = require('node:net');
+            const socket = net.createConnection({ host: '127.0.0.1', port: 6379 }, () => {
+              socket.write('*1\r\n\$4\r\nPING\r\n');
+            });
+            socket.on('data', (chunk) => {
+              const reply = chunk.toString().trim();
+              console.log('Resposta do Redis Service Container:', reply);
+              if (reply !== '+PONG') process.exit(1);
+              socket.end();
+            });
+            socket.on('error', (err) => { console.error(err); process.exit(1); });
+          "
+
+      - name: "Publicar resumo do Lab 06"
+        run: |
+          cat << 'EOF' >> "$GITHUB_STEP_SUMMARY"
+          ## Lab 06 — Cache, Composite Action e Service Container
+          - **Node resolvido pela Composite Action**: `${{ steps.setup.outputs.node-resolved }}`
+          - **Cache hit**: `${{ steps.cache-demo.outputs.cache-hit }}`
+          - **Redis Service Container**: conectado em `127.0.0.1:6379` (`+PONG`)
+          EOF

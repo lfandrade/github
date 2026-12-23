@@ -1,0 +1,11 @@
+# CODEOWNERS — Atribui revisores automaticamente conforme o caminho alterado na PR.
+# Documentação: https://docs.github.com/en/repositories/managing-your-repositorys-settings-and-features/customizing-your-repository/about-code-owners
+
+# Dono padrão para qualquer arquivo do repositório
+* @lfandrade
+
+# Alterações em pipelines CI/CD e automações exigem revisão dedicada
+/.github/ @lfandrade
+
+# Documentação e guias de infraestrutura
+/docs/ @lfandrade

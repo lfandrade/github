@@ -6,7 +6,8 @@ node_modules/
 .env.*
 !.env.example
 
-# Logs and test outputs
+# Build and test outputs
+dist/
 *.log
 npm-debug.log*
 coverage/

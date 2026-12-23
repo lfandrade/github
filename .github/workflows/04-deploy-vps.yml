@@ -1,10 +1,10 @@
-name: "Lab 04 - CD na VPS via SSH (Environment & Secrets)"
+name: "Lab 04 - CD na VPS via SSH (Build -> Artifact -> Deploy)"
 
 on:
   workflow_dispatch:
     inputs:
       dry_run:
-        description: "Simular deploy sem conectar na VPS (útil antes de configurar os secrets)"
+        description: "Simular deploy sem conectar na VPS (baixa o artifact mas não abre SSH)"
         required: false
         default: false
         type: boolean
@@ -24,30 +24,67 @@ permissions:
   contents: read
 
 jobs:
+  # Estágio 1: Quality Gate reutilizável
   verify:
-    name: "1. Quality Gate antes do Deploy"
+    name: "1. Quality Gate (Check & Test)"
     uses: ./.github/workflows/_reusable-check.yml
     with:
       node-version: "22"
 
-  deploy:
-    name: "2. Deploy na VPS (production)"
+  # Estágio 2: Build único -> publica Artifact imutável (dist/)
+  build:
+    name: "2. Build e Upload do Artifact"
     needs: verify
     runs-on: ubuntu-latest
-    # Environment no GitHub: permite aprovação manual e secrets isolados
-    environment: production
 
     steps:
       - name: "Checkout do código"
         uses: actions/checkout@v4
 
-      - name: "Modo Dry Run (simulação)"
+      - name: "Configurar Node.js 22"
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: "Gerar pacote de produção (dist/)"
+        run: npm run build
+
+      - name: "Publicar Artifact de produção"
+        uses: actions/upload-artifact@v4
+        with:
+          name: app-dist-${{ needs.verify.outputs.commit-short }}
+          path: dist/
+          retention-days: 5
+
+  # Estágio 3: Baixa exatamente o Artifact buildado e envia para a VPS
+  deploy:
+    name: "3. Deploy do Artifact na VPS (production)"
+    needs: [verify, build]
+    runs-on: ubuntu-latest
+    environment: production
+
+    steps:
+      - name: "Baixar Artifact gerado no estágio de Build"
+        uses: actions/download-artifact@v4
+        with:
+          name: app-dist-${{ needs.verify.outputs.commit-short }}
+          path: ./dist
+
+      - name: "Inspecionar conteúdo do Artifact baixado"
+        run: |
+          ls -la ./dist
+          cat ./dist/build-info.json
+
+      - name: "Modo Dry Run (simulação sem SSH)"
         if: ${{ inputs.dry_run }}
         run: |
-          echo "Dry run ativado! Nenhuma conexão SSH foi aberta."
-          echo "Commit que seria implantado: ${{ needs.verify.outputs.commit-short }}"
-          echo "## Dry Run - Deploy VPS" >> "$GITHUB_STEP_SUMMARY"
-          echo "Simulação concluída para o commit \`${{ needs.verify.outputs.commit-short }}\`." >> "$GITHUB_STEP_SUMMARY"
+          echo "Dry run ativado! O artifact foi baixado com sucesso e nenhuma conexão SSH foi aberta."
+          cat << 'EOF' >> "$GITHUB_STEP_SUMMARY"
+          ## Dry Run — Build → Artifact → Deploy VPS
+          - **Artifact validado**: `app-dist-${{ needs.verify.outputs.commit-short }}`
+          - **Versão**: `v${{ needs.verify.outputs.app-version }}`
+          - **Status**: pronto para deploy real (`dry_run=false`) após configurar os Secrets da VPS.
+          EOF
 
       - name: "Validar secrets obrigatórios da VPS"
         if: ${{ !inputs.dry_run }}
@@ -79,7 +116,7 @@ jobs:
           chmod 600 ~/.ssh/deploy_key
           ssh-keyscan -p "$VPS_PORT" -H "$VPS_HOST" >> ~/.ssh/known_hosts 2>/dev/null
 
-      - name: "Sincronizar arquivos com a VPS via rsync"
+      - name: "Sincronizar apenas o Artifact (dist/) com a VPS via rsync"
         if: ${{ !inputs.dry_run }}
         env:
           VPS_HOST: ${{ secrets.VPS_HOST }}
@@ -89,13 +126,9 @@ jobs:
         run: |
           ssh -i ~/.ssh/deploy_key -p "$VPS_PORT" "${VPS_USER}@${VPS_HOST}" "mkdir -p '${VPS_APP_DIR}'"
           rsync -az --delete \
-            --exclude '.git' \
-            --exclude '.github' \
-            --exclude 'docs' \
-            --exclude 'node_modules' \
             --exclude '.env' \
             -e "ssh -i ~/.ssh/deploy_key -p ${VPS_PORT}" \
-            ./ "${VPS_USER}@${VPS_HOST}:${VPS_APP_DIR}/"
+            ./dist/ "${VPS_USER}@${VPS_HOST}:${VPS_APP_DIR}/"
 
       - name: "Atualizar metadados, reiniciar serviço e executar smoke test"
         if: ${{ !inputs.dry_run }}
@@ -121,8 +154,9 @@ jobs:
         if: ${{ !inputs.dry_run }}
         run: |
           cat << 'EOF' >> "$GITHUB_STEP_SUMMARY"
-          ## Deploy concluído na VPS
+          ## Deploy concluído na VPS (via Artifact)
           - **Ambiente**: `production`
+          - **Artifact**: `app-dist-${{ needs.verify.outputs.commit-short }}`
           - **Versão**: `v${{ needs.verify.outputs.app-version }}`
           - **Commit**: `${{ needs.verify.outputs.commit-short }}`
           EOF

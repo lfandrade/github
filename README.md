@@ -226,21 +226,33 @@ jobs:
 
 ```text
 .
-├── .github/workflows/
-│   ├── 01-hello-triggers.yml        # Lab 01: triggers manuais, inputs, contextos e step summary
-│   ├── 02-ci.yml                    # Lab 02: CI automático, matrix, concurrency e artifacts
-│   ├── _reusable-check.yml          # Workflow reutilizável (workflow_call)
-│   ├── 03-pipeline-avancado.yml     # Lab 03: needs, outputs entre jobs, reusable e condicionais
-│   ├── 04-deploy-vps.yml            # Lab 04: CD na VPS via SSH + rsync, Environments e Secrets
-│   └── 05-runners-github-vs-vps.yml # Lab 05: exemplo comparando GitHub-hosted vs Self-hosted (VPS)
+├── .github/
+│   ├── CODEOWNERS                             # Revisores automáticos por caminho na PR
+│   ├── dependabot.yml                         # PRs automáticas atualizando Actions e npm
+│   ├── pull_request_template.md               # Template padrão de Pull Request para a equipe
+│   ├── actions/
+│   │   └── setup-and-test/action.yml          # Composite Action local (reuso de steps)
+│   └── workflows/
+│       ├── 01-hello-triggers.yml              # Lab 01: triggers manuais, inputs, contextos e summary
+│       ├── 02-ci.yml                          # Lab 02: CI automático, matrix, concurrency e artifacts
+│       ├── _reusable-check.yml                # Workflow reutilizável (workflow_call)
+│       ├── 03-pipeline-avancado.yml           # Lab 03: needs, outputs entre jobs, reusable e condicionais
+│       ├── 04-deploy-vps.yml                  # Lab 04: Verify -> Build (Artifact) -> Deploy VPS (SSH)
+│       ├── 05-runners-github-vs-vps.yml       # Lab 05: GitHub-hosted vs Self-hosted Runner (VPS)
+│       ├── 06-cache-composite-services.yml    # Lab 06: Cache, Composite Action e Service Container (Redis)
+│       ├── 07-docker-ghcr.yml                 # Lab 07: Build Docker + Push para GHCR (ghcr.io)
+│       └── 08-seguranca-boas-praticas.yml     # Lab 08: SHA Pinning, Script Injection e OIDC
 ├── docs/
-│   └── vps-setup.md                 # Passo a passo de preparo da VPS Linux e Secrets
+│   └── vps-setup.md                           # Passo a passo de preparo da VPS Linux e Secrets
+├── scripts/
+│   └── build.js                               # Gera pacote de produção imutável em dist/
 ├── src/
-│   ├── app.js                       # API HTTP leve (/, /health, /info)
-│   └── server.js                    # Entrypoint do servidor Node.js
+│   ├── app.js                                 # API HTTP leve (/, /health, /info)
+│   └── server.js                              # Entrypoint do servidor Node.js
 ├── test/
-│   └── app.test.js                  # Testes automatizados com node:test
-└── package.json                     # Scripts start, check, test e test:tap
+│   └── app.test.js                            # Testes automatizados com node:test
+├── Dockerfile                                 # Imagem leve node:22-alpine (non-root + healthcheck)
+└── package.json                               # Scripts start, build, check, test e test:tap
 ```
 
 ---
@@ -365,16 +377,17 @@ gh run watch
 
 ---
 
-## Etapa 4 — Lab 04: Deploy Contínuo (CD) na VPS via SSH
+## Etapa 4 — Lab 04: Deploy Contínuo (CD) na VPS via SSH (Build → Artifact → Deploy)
 
 **Arquivo:** `.github/workflows/04-deploy-vps.yml`
 **Guia detalhado da VPS:** [docs/vps-setup.md](docs/vps-setup.md)
 
 ### Conceitos praticados
-- Reuso do `_reusable-check.yml` como Quality Gate obrigatório antes do deploy.
+- Padrão de produção em 3 estágios: **Verify (`_reusable-check.yml`) → Build (`npm run build` + `upload-artifact`) → Deploy (`download-artifact` + `rsync` apenas do `dist/`)**.
+- **Imutabilidade do artefato**: exatamente o pacote `dist/` gerado e validado no CI é o que sobe para a VPS (sem código de teste ou arquivos extras).
 - **GitHub Environments** (`environment: production`): isolamento de secrets e suporte a aprovação manual (**Required reviewers**).
 - Diferença entre **Secrets** (dados sensíveis mascarados nos logs) e **Variables** (configurações não sensíveis como porta ou comando de restart).
-- Conexão SSH segura com chave dedicada `ed25519`, sincronização via `rsync`, injeção de `.env` de release (`APP_COMMIT`, `DEPLOYED_AT`), reinício do serviço (`systemd` ou `pm2`) e **smoke test** (`curl /health` e `curl /info`).
+- Conexão SSH segura com chave dedicada `ed25519`, injeção de `.env` de release (`APP_COMMIT`, `DEPLOYED_AT`), reinício do serviço (`systemd` ou `pm2`) e **smoke test** (`curl /health` e `curl /info`).
 
 ### Passo a passo
 1. **Teste em modo simulação (sem VPS configurada ainda)**:
@@ -427,6 +440,93 @@ gh run watch
      gh workflow run 05-runners-github-vs-vps.yml -f executar_self_hosted=true
      gh run watch
      ```
+
+---
+
+## Etapa 6 — Lab 06: Cache vs Artifact, Composite Action e Service Containers
+
+**Arquivos:** `.github/workflows/06-cache-composite-services.yml` e `.github/actions/setup-and-test/action.yml`
+
+### Conceitos praticados
+- **Cache vs Artifact**:
+  - **Cache (`actions/cache@v4`)**: reaproveita dependências/arquivos *entre execuções diferentes* para acelerar builds (ex: `node_modules`, `.npm`, layers Docker).
+  - **Artifact (`upload-artifact` / `download-artifact`)**: transporta a saída de um job para outro *dentro da mesma execução* (ex: `dist/` no Lab 04) ou disponibiliza relatórios para download.
+- **Composite Action vs Reusable Workflow**:
+  - **Composite Action** (`.github/actions/setup-and-test/action.yml`): encapsula uma sequência de **steps** reutilizáveis *dentro de um job*.
+  - **Reusable Workflow** (`_reusable-check.yml` com `workflow_call`): encapsula **jobs inteiros** reutilizáveis entre workflows.
+- **Service Containers (`services:`)**: sobe um container descartável (neste lab, `redis:7-alpine` em `127.0.0.1:6379`) ao lado do job para testes de integração reais (funciona igual para PostgreSQL, MySQL, RabbitMQ, etc.).
+
+### Como executar
+```bash
+# Rode duas vezes para observar "Cache miss" na 1ª e "Cache hit: true" na 2ª!
+gh workflow run 06-cache-composite-services.yml
+gh run watch
+```
+
+---
+
+## Etapa 7 — Lab 07: Docker Build & Push para GHCR (`ghcr.io`)
+
+**Arquivos:** `Dockerfile`, `.dockerignore` e `.github/workflows/07-docker-ghcr.yml`
+
+### Conceitos praticados
+- Build de imagem leve (`node:22-alpine`), rodando com usuário não-root (`USER node`) e `HEALTHCHECK`.
+- Autenticação automática no **GitHub Container Registry (`ghcr.io`)** usando apenas `secrets.GITHUB_TOKEN` + `permissions: { packages: write }` (sem criar conta ou token no Docker Hub).
+- Cache de camadas Docker no próprio GitHub Actions (`cache-from: type=gha`, `cache-to: type=gha,mode=max`).
+- Disparo manual ou automático ao criar uma tag semântica (`git tag v1.0.0 && git push origin v1.0.0`).
+
+### Como executar
+```bash
+gh workflow run 07-docker-ghcr.yml -f push_image=true
+gh run watch
+```
+
+---
+
+## Etapa 8 — Lab 08: Segurança no GitHub Actions
+
+**Arquivo:** `.github/workflows/08-seguranca-boas-praticas.yml`
+
+### Conceitos praticados
+- **Prevenção de Script Injection**: nunca interpolar inputs externos (título de PR/Issue, nome de branch) diretamente no `run:`; sempre passar via `env:` e ler com aspas (`"$VAR"`).
+- **SHA Pinning**: fixar Actions de terceiros pelo hash imutável do commit (`actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4`), deixando o Dependabot abrir PRs de atualização.
+- **Princípio do menor privilégio**: declarar `permissions: { contents: read }` no topo do workflow e só elevar permissões no job específico que precisa.
+- **OIDC (OpenID Connect)**: autenticar em AWS, GCP ou Azure usando `id-token: write` e credenciais temporárias de curta duração — eliminando chaves estáticas nos Secrets.
+
+### Como executar
+```bash
+gh workflow run 08-seguranca-boas-praticas.yml -f titulo_nao_confiavel='PR teste $(whoami) ; echo INJECTED'
+gh run watch
+```
+
+---
+
+## Governança em Equipe no GitHub
+
+Arquivos já configurados neste repositório para padronizar o trabalho em time:
+- **`.github/CODEOWNERS`**: define revisores automáticos por pasta/módulo alterado na PR.
+- **`.github/pull_request_template.md`**: exibe automaticamente um checklist padrão ao abrir qualquer PR.
+- **`.github/dependabot.yml`**: abre PRs semanais atualizando versões de Actions e pacotes npm.
+- **Branch Rulesets / Protection** *(ativar na web em `Settings > Rules > Rulesets > New branch ruleset`)*:
+  1. Target branch: `main` (Default branch).
+  2. Marque **Require a pull request before merging** (+ número de aprovações + **Require review from Code Owners**).
+  3. Marque **Require status checks to pass** e adicione `Check & Test (Node 20)` e `Check & Test (Node 22)`.
+  4. Marque **Block force pushes** e **Restrict deletions**.
+
+---
+
+## Troubleshooting no Dia a Dia
+
+- **Reexecutar apenas o que falhou** (economiza tempo em pipelines grandes):
+  ```bash
+  gh run rerun <RUN_ID> --failed
+  ```
+- **Ativar logs de debug detalhados** nos runners: crie o Secret ou Variable `ACTIONS_STEP_DEBUG` com valor `true` (ou marque **Enable debug logging** ao clicar em *Re-run jobs* na web).
+- **Inspecionar somente o erro de um run**:
+  ```bash
+  gh run view <RUN_ID> --log-failed
+  ```
+- **Rodar workflows localmente (quando tiver Docker instalado)**: use o [nektos/act](https://github.com/nektos/act) (`act workflow_dispatch -W .github/workflows/01-hello-triggers.yml`).
 
 ---
 

@@ -1,0 +1,58 @@
+name: "Lab 08 - Segurança (SHA Pinning, Script Injection e OIDC)"
+
+on:
+  workflow_dispatch:
+    inputs:
+      titulo_nao_confiavel:
+        description: "Simula um texto externo (ex: título de Issue/PR) com tentativa de injection"
+        required: false
+        default: "PR teste $(whoami) ; echo INJECTED"
+        type: string
+
+# 1. Princípio do menor privilégio: comece sempre com o mínimo necessário
+permissions:
+  contents: read
+
+jobs:
+  security-hardening:
+    name: "Boas Práticas de Segurança"
+    runs-on: ubuntu-latest
+
+    steps:
+      # 2. Pinning por commit SHA (imutável) em vez de tag mutável (@v4)
+      # O Dependabot (.github/dependabot.yml) atualiza o SHA automaticamente via PR!
+      - name: "Checkout com Action pinada por commit SHA"
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      # 3. Prevenção de Script Injection:
+      # ERRADO (vulnerável):  run: echo "${{ inputs.titulo_nao_confiavel }}"
+      # CORRETO (seguro):     passar via `env:` e ler com aspas "$VAR" no shell
+      - name: "Tratar input externo com segurança via env (sem Script Injection)"
+        env:
+          UNTRUSTED_TITLE: ${{ inputs.titulo_nao_confiavel }}
+        run: |
+          echo "Texto recebido de forma segura (literal, sem executar subshell):"
+          printf '%s\n' "$UNTRUSTED_TITLE"
+
+      # 4. Exemplo conceitual de OIDC (sem chaves estáticas AWS/GCP/Azure)
+      # Em produção na nuvem, basta adicionar `permissions: { id-token: write, contents: read }`
+      # no job e usar a action oficial do provedor:
+      #   - uses: aws-actions/configure-aws-credentials@v4
+      #     with:
+      #       role-to-assume: arn:aws:iam::123456789012:role/github-actions-deploy
+      #       aws-region: us-east-1
+      #   - uses: google-github-actions/auth@v2
+      #     with:
+      #       workload_identity_provider: projects/123456/locations/global/workloadIdentityPools/github/providers/my-provider
+      #       service_account: deploy@meu-projeto.iam.gserviceaccount.com
+      - name: "Resumo das práticas aplicadas no Lab 08"
+        env:
+          UNTRUSTED_TITLE: ${{ inputs.titulo_nao_confiavel }}
+        run: |
+          cat << EOF >> "$GITHUB_STEP_SUMMARY"
+          ## Lab 08 — Hardening de Segurança
+          - **SHA Pinning**: \`actions/checkout@11d5960a326750d5838078e36cf38b85af677262\` (imutável)
+          - **Permissões**: \`contents: read\` (menor privilégio)
+          - **Script Injection bloqueado**: input tratado via \`env:\` como texto literal (\`$UNTRUSTED_TITLE\`)
+          - **OIDC**: exemplo de autenticação sem chaves estáticas documentado no YAML
+          EOF

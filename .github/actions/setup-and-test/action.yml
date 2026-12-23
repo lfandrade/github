@@ -1,0 +1,32 @@
+name: "Setup Node & Run Checks"
+description: "Composite Action local que configura Node.js, valida sintaxe e executa os testes do projeto"
+
+inputs:
+  node-version:
+    description: "Versão do Node.js"
+    required: false
+    default: "22"
+
+outputs:
+  node-resolved:
+    description: "Versão exata do Node.js configurada"
+    value: ${{ steps.node-info.outputs.version }}
+
+runs:
+  using: "composite"
+  steps:
+    - name: "Configurar Node.js ${{ inputs.node-version }}"
+      uses: actions/setup-node@v4
+      with:
+        node-version: ${{ inputs.node-version }}
+
+    - name: "Registrar versão do Node"
+      id: node-info
+      shell: bash
+      run: echo "version=$(node -v)" >> "$GITHUB_OUTPUT"
+
+    - name: "Validar sintaxe e rodar testes"
+      shell: bash
+      run: |
+        npm run check
+        npm test
