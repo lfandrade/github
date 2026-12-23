@@ -1,0 +1,75 @@
+name: "Lab 05 - Runners (GitHub-hosted vs Self-hosted na VPS)"
+
+on:
+  workflow_dispatch:
+    inputs:
+      executar_self_hosted:
+        description: "Executar também o job no Self-Hosted Runner da VPS (marque true só após registrar sua VPS)"
+        required: false
+        default: false
+        type: boolean
+
+permissions:
+  contents: read
+
+jobs:
+  # Exemplo 1: Runner gerenciado pelo próprio GitHub (VM efêmera, destruída ao final)
+  runner-github:
+    name: "1. GitHub-hosted Runner (ubuntu-latest)"
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: "Checkout do código"
+        uses: actions/checkout@v4
+
+      - name: "Inspecionar máquina do GitHub"
+        run: |
+          echo "Runner Name : ${{ runner.name }}"
+          echo "Runner OS   : ${{ runner.os }} (${{ runner.arch }})"
+          echo "Hostname    : $(hostname)"
+          echo "Usuário     : $(whoami)"
+          echo "CPUs        : $(nproc)"
+          echo "Memória     : $(free -h | awk '/^Mem:/ {print $2}')"
+
+      - name: "Publicar resumo do GitHub-hosted Runner"
+        run: |
+          cat << 'EOF' >> "$GITHUB_STEP_SUMMARY"
+          ## Lab 05 — GitHub-hosted Runner
+          - **Tipo**: `ubuntu-latest` (gerenciado pelo GitHub, máquina limpa a cada run)
+          - **Runner**: `${{ runner.name }}`
+          EOF
+
+  # Exemplo 2: Self-hosted Runner rodando na sua própria VPS
+  # ATENÇÃO: por segurança, a doc oficial recomenda self-hosted runners apenas em repositórios PRIVADOS.
+  runner-vps:
+    name: "2. Self-hosted Runner (Sua VPS)"
+    if: ${{ inputs.executar_self_hosted }}
+    # Labels: `self-hosted` é obrigatória; `linux` e `vps` filtram exatamente a máquina desejada
+    runs-on: [self-hosted, linux, vps]
+
+    steps:
+      - name: "Checkout do código na VPS"
+        uses: actions/checkout@v4
+
+      - name: "Inspecionar ambiente da VPS"
+        run: |
+          echo "Runner Name : ${{ runner.name }}"
+          echo "Runner OS   : ${{ runner.os }} (${{ runner.arch }})"
+          echo "Hostname    : $(hostname)"
+          echo "Diretório   : $(pwd)"
+          echo "CPUs        : $(nproc)"
+          echo "Memória     : $(free -h | awk '/^Mem:/ {print $2}')"
+
+      - name: "Exemplo: rodar testes direto na VPS (sem precisar abrir SSH)"
+        run: |
+          node -v
+          npm run check
+          npm test
+
+      - name: "Publicar resumo do Self-hosted Runner"
+        run: |
+          cat << 'EOF' >> "$GITHUB_STEP_SUMMARY"
+          ## Lab 05 — Self-hosted Runner (VPS)
+          - **Tipo**: `[self-hosted, linux, vps]` (rodando direto na sua VPS)
+          - **Runner**: `${{ runner.name }}`
+          EOF

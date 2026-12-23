@@ -187,24 +187,60 @@ A lista abaixo agrupa **todos os eventos suportados** em `on:` (referência ofic
 
 ---
 
+## Runners: GitHub-hosted vs Self-hosted (Sua VPS)
+
+Um **Runner** é o servidor que executa os `jobs` de um workflow. Você pode escolher entre os runners gerenciados pelo GitHub ou registrar a sua própria máquina/VPS como runner.
+
+### Exemplo de configuração no YAML
+
+```yaml
+jobs:
+  # 1. Runner do GitHub (VM efêmera gerenciada pelo GitHub)
+  ci-no-github:
+    runs-on: ubuntu-latest # também existem: windows-latest, macos-latest
+
+  # 2. Seu próprio Runner (ex: sua VPS Linux registrada com a label `vps`)
+  deploy-na-minha-vps:
+    runs-on: [self-hosted, linux, vps]
+```
+
+### Comparativo: Vantagens e Cuidados
+
+| Critério | GitHub-hosted Runner (`ubuntu-latest`) | Self-hosted Runner (Sua VPS) |
+| :--- | :--- | :--- |
+| **Custo / Minutos** | Grátis e ilimitado em repos públicos; cota mensal (2.000 min/mês no plano Free) em repos privados | **Não consome minutos do GitHub** (você usa o hardware que já paga na VPS) |
+| **Isolamento / Limpeza** | VM **100% limpa** a cada job e destruída ao final | Ambiente **persistente** (você precisa cuidar de limpeza entre execuções) |
+| **Acesso à rede interna** | Precisa conectar de fora (ex: abrir SSH na VPS) | **Já está dentro da VPS**: acessa `localhost`, bancos privados, Docker local e faz deploy sem expor SSH na internet |
+| **Hardware e Software** | Especificações fixas definidas pelo GitHub | **Hardware sob medida** (CPU/RAM/disco da sua VPS) e ferramentas/caches locais já pré-instalados |
+| **Manutenção** | Zero (GitHub atualiza SO e ferramentas) | Sua responsabilidade (atualizar SO, runner e segurança da VPS) |
+| **Segurança em repo público** | Seguro por padrão (VM isolada e descartável) | **Perigoso em repositórios públicos!** Qualquer pessoa pode abrir uma PR tentando rodar comandos na sua VPS |
+
+> [!WARNING]
+> **Regra de ouro de segurança:** a documentação oficial do GitHub recomenda usar **Self-hosted Runners apenas em repositórios privados**. Em repositórios públicos, qualquer contribuidor externo pode submeter um Pull Request com código malicioso que executaria diretamente na sua VPS.
+
+> Referências oficiais: [Using GitHub-hosted runners](https://docs.github.com/en/actions/using-github-hosted-runners/using-github-hosted-runners/about-github-hosted-runners) · [About self-hosted runners](https://docs.github.com/en/actions/hosting-your-own-runners/managing-self-hosted-runners/about-self-hosted-runners) · [Self-hosted runner security](https://docs.github.com/en/actions/hosting-your-own-runners/managing-self-hosted-runners/about-self-hosted-runners#self-hosted-runner-security)
+
+---
+
 ## Visão Geral do Projeto
 
 ```text
 .
 ├── .github/workflows/
-│   ├── 01-hello-triggers.yml      # Lab 01: triggers manuais, inputs, contextos e step summary
-│   ├── 02-ci.yml                  # Lab 02: CI automático, matrix, concurrency e artifacts
-│   ├── _reusable-check.yml        # Workflow reutilizável (workflow_call)
-│   ├── 03-pipeline-avancado.yml   # Lab 03: needs, outputs entre jobs, reusable e condicionais
-│   └── 04-deploy-vps.yml          # Lab 04: CD na VPS via SSH + rsync, Environments e Secrets
+│   ├── 01-hello-triggers.yml        # Lab 01: triggers manuais, inputs, contextos e step summary
+│   ├── 02-ci.yml                    # Lab 02: CI automático, matrix, concurrency e artifacts
+│   ├── _reusable-check.yml          # Workflow reutilizável (workflow_call)
+│   ├── 03-pipeline-avancado.yml     # Lab 03: needs, outputs entre jobs, reusable e condicionais
+│   ├── 04-deploy-vps.yml            # Lab 04: CD na VPS via SSH + rsync, Environments e Secrets
+│   └── 05-runners-github-vs-vps.yml # Lab 05: exemplo comparando GitHub-hosted vs Self-hosted (VPS)
 ├── docs/
-│   └── vps-setup.md               # Passo a passo de preparo da VPS Linux e Secrets
+│   └── vps-setup.md                 # Passo a passo de preparo da VPS Linux e Secrets
 ├── src/
-│   ├── app.js                     # API HTTP leve (/, /health, /info)
-│   └── server.js                  # Entrypoint do servidor Node.js
+│   ├── app.js                       # API HTTP leve (/, /health, /info)
+│   └── server.js                    # Entrypoint do servidor Node.js
 ├── test/
-│   └── app.test.js                # Testes automatizados com node:test
-└── package.json                   # Scripts start, check, test e test:tap
+│   └── app.test.js                  # Testes automatizados com node:test
+└── package.json                     # Scripts start, check, test e test:tap
 ```
 
 ---
@@ -359,6 +395,38 @@ gh run watch
    ```
 5. **Ativar CD automático no push para `main`**:
    - Quando estiver confiante, descomente o bloco `push:` em `.github/workflows/04-deploy-vps.yml`.
+
+---
+
+## Etapa 5 — Lab 05: Testando GitHub-hosted vs Self-hosted Runner na VPS
+
+**Arquivo:** `.github/workflows/05-runners-github-vs-vps.yml`
+
+### Conceitos praticados
+- Comparação prática entre `runs-on: ubuntu-latest` (runner do GitHub) e `runs-on: [self-hosted, linux, vps]` (sua VPS).
+- Uso de **labels customizadas** (`vps`) para direcionar jobs a um servidor específico.
+- Execução condicional (`if: ${{ inputs.executar_self_hosted }}`) para ativar o job da VPS apenas quando o runner estiver online.
+
+### Como testar
+1. **Teste imediato (apenas no GitHub-hosted Runner)**:
+   ```bash
+   gh workflow run 05-runners-github-vs-vps.yml -f executar_self_hosted=false
+   gh run watch
+   ```
+2. **Para registrar sua VPS como Self-Hosted Runner** *(recomendado testar em um repositório **privado**)*:
+   - No GitHub, acesse **Settings > Actions > Runners > New self-hosted runner** e selecione **Linux**.
+   - Execute na VPS os comandos de download e `./config.sh` exibidos pelo GitHub, adicionando a label customizada `vps` quando solicitado.
+   - Instale como serviço em background na VPS para ficar sempre online:
+     ```bash
+     sudo ./svc.sh install
+     sudo ./svc.sh start
+     sudo ./svc.sh status
+     ```
+   - Dispare os dois jobs juntos:
+     ```bash
+     gh workflow run 05-runners-github-vs-vps.yml -f executar_self_hosted=true
+     gh run watch
+     ```
 
 ---
 
